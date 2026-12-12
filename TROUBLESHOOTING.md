@@ -1,6 +1,6 @@
 # Troubleshooting and test evidence
 
-**Last updated:** 2026-12-11
+**Last updated:** 2026-12-12
 
 Document only observed problems and verified outcomes. Mark proposed fixes as untested. Never include passwords, full credential-bearing URLs, serial numbers, private screenshots or footage in shared logs.
 
@@ -30,6 +30,11 @@ Document only observed problems and verified outcomes. Mark proposed fixes as un
 - **Outcome:** Owner found the security code and reported successfully setting a new device password.
 - **Status:** Resolved by owner. No reset required; actual credentials omitted.
 
+## T-005 — Preview opens before the first detection boxes
+
+- The viewer can display frames while RF-DETR XL loads and runs its first prediction. In the saved-clip smoke test, the person and motorcycle boxes appeared after the preview began.
+- If the terminal reports that detection is unavailable or stopped, check the separate detector environment and cached weights documented in README.md. Camera playback continues when the detector is unavailable.
+
 ## Future issue template
 
 - Issue ID / date / version:
@@ -50,4 +55,4 @@ Document only observed problems and verified outcomes. Mark proposed fixes as un
 - Test three concurrent streams with measured resource usage.
 - Test detector accuracy on representative authorized footage before enabling alerts.
 
-No Python application tests have been performed yet.
+The single-stream viewer and optional detector prototype have local test evidence in PROGRESS.md.

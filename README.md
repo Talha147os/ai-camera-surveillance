@@ -1,7 +1,9 @@
 # AI Camera Surveillance & Intelligent Home Assistant
 
-**Version:** 0.0.0 (documentation baseline)  
-**Status:** Camera access demonstrated by the owner in VLC; application development has not started.  
+**Version:** 0.0.0 (development prototype)
+
+**Status:** Single-channel RTSP viewer with optional person and motorcycle detection.
+
 **Goal:** Build a private, modular, multimodal surveillance and home assistant, progressing from stable live video to local detection, event memory, remote alerts, video search, voice interaction and approved smart-home actions.
 
 ## Hardware and constraints
@@ -65,7 +67,21 @@ If Git asks for author identity, set a suitable name and email for this reposito
 
 ## Running the application
 
-No application code or dependency environment exists yet. Do not run `pip install` blindly. After the system checks, choose a supported native arm64 Python installation, create `.venv`, install minimal dependencies, and build a one-channel connection test. Record the exact tested versions and run commands here when they exist.
+Run these commands from the checkout using the project's existing Python environment.
+
+```sh
+.venv/bin/python src/camera_viewer.py --channel 1
+```
+
+Add `--detect` to show local RF-DETR XL detection boxes and confidence scores for people and motorcycles on Channel 1.
+
+```sh
+.venv/bin/python src/camera_viewer.py --channel 1 --detect
+```
+
+The detector uses its separate Python environment at `~/Documents/ai-camera-surveillance-samples/.venv-rfdetr-xl` and the cached checkpoint at `~/.cache/roboflow/models/rf-detr-xlarge.pth`. Detection starts with the latest frame and samples at most once a second. The viewer clears the boxes when the stream drops.
+
+Enter the camera address, username and password at the hidden terminal prompts. Press `q` in the preview window to close it. For a timed test, add `--duration 600` for ten minutes of playback.
 
 ## Workflow for every development session
 

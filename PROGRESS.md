@@ -1,6 +1,7 @@
 # Development progress
 
-**Last updated:** 2026-12-11  
+**Last updated:** 2026-12-12
+
 **Current version:** 0.0.0 — Level 1 prototype in development  
 **Current milestone:** Level 1 — Camera Infrastructure
 
@@ -46,6 +47,19 @@ The development Mac is an arm64 MacBook Pro with an M1 chip, 8 GB of RAM, macOS 
 - Live process samples (`ps`): 16 readings at roughly 10-second intervals over the final 150.3 seconds of sampling. Observed CPU was 6.7–13.6% and resident memory was 37.8–45.2 MiB.
 - End-to-end video latency remains to be measured with a stopwatch visible in the camera feed.
 
+## 2026-12-12 — Saved-frame RF-DETR XL prototype
+
+- Added `RFDetrDetector` in `src/rfdetr_detector.py` for L02-01, L02-03, L02-09 and L02-10. One model instance accepts successive Pillow images and returns person and motorcycle labels, confidence scores and boxes in original-image pixels. The experiment uses a 0.25 cutoff and returns raw detections.
+- Tested on the 8 GB M1 using the separate Python 3.14.3 detector environment, RF-DETR 1.13.1, RF-DETR Plus 1.3.1, PyTorch 2.15.0 and the cached XL weights. Two local frames passed in one MPS process. The first yielded a person (95.7%) and a motorcycle (89.4%). The second yielded two people (85.9% and 61.3%), including after conversion from RGBA. All boxes were within the image bounds. A missing checkpoint raised an error before model loading.
+- The existing viewer entry point passed `.venv/bin/python src/camera_viewer.py --help`. Live detection, background-worker shutdown, sustained resource use and stopwatch latency remain to be verified.
+
+## 2026-12-12 — Optional Channel 1 detection
+
+- Added `--detect` in the viewer for L02-01, L02-03, L02-09 and L02-10. RF-DETR XL runs in the existing separate Python 3.14.3 environment on MPS. It samples at most one frame per second, keeps one pending frame and expires results after two seconds or when the stream disconnects. Duplicate-box filtering remains experimental.
+- The viewer CLI's saved-clip smoke test used a paced local capture on the 8 GB M1 with RF-DETR 1.13.1, RF-DETR Plus 1.3.1 and PyTorch 2.15.0. It drew both labels while playback continued. A simulated read failure cleared the overlay, and detection resumed after reconnect. The `q` path released the capture and reaped the worker. Invalid channel and address, failed open/read and redacted diagnostics also passed. The synthetic worker tests verified frame replacement, expiry and shutdown during initialization and inference.
+- The macOS OpenCV window displayed a synthetic detection with the same viewer CLI at --channel 1 --detect --duration 45. The timed run drew 663 frames with zero fixture read failures and closed cleanly.
+- Live Channel 1 detection, sustained resource use and stopwatch latency remain pending.
+
 ## Unknowns and blockers
 
 - High-resolution stream support and exact channel-to-lens mapping.
@@ -56,7 +70,9 @@ The development Mac is an arm64 MacBook Pro with an M1 chip, 8 GB of RAM, macOS 
 
 ## Exact next step
 
-Measure end-to-end video latency on low-resolution channel 1 by comparing a live phone stopwatch with its reading in the camera preview.
+Run `.venv/bin/python src/camera_viewer.py --channel 1 --detect` on the authorized camera. Walk through the view and confirm the person box updates, then press `q` to verify shutdown. Run a ten-minute follow-up with `--duration 600` and record first-frame time, display rate, read failures, stopwatch latency, CPU and memory pressure.
+
+The Level 1 stopwatch comparison on low-resolution Channel 1 remains pending.
 
 ## Milestone acceptance checks
 

@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from getpass import GetPassWarning, getpass
 from ipaddress import IPv4Address, IPv4Network
 import os
+from pathlib import Path
 import sys
 from time import monotonic
 from urllib.parse import quote
@@ -96,15 +97,34 @@ def open_stream(cv2, capture, url):
         cv2.CAP_PROP_N_THREADS,
         2,
     ]
-    return capture.open(url, cv2.CAP_FFMPEG, parameters) 
+    return capture.open(url, cv2.CAP_FFMPEG, parameters)
 
 
-def play(cv2, url, channel, duration):
+def draw_detections(cv2, frame, detections):
+    height, width = frame.shape[:2]
+    for label, confidence, (left, top, right, bottom) in detections:
+        x1 = min(width - 1, max(0, round(left)))
+        y1 = min(height - 1, max(0, round(top)))
+        x2 = min(width - 1, max(0, round(right)))
+        y2 = min(height - 1, max(0, round(bottom)))
+        if x1 >= x2 or y1 >= y2:
+            continue
+        color = (100, 230, 100) if label == "person" else (0, 200, 255)
+        cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+        caption = f"{label} {confidence:.0%}"
+        position = (x1, max(14, y1 - 5))
+        cv2.putText(frame, caption, position, cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 3, cv2.LINE_AA)
+        cv2.putText(frame, caption, position, cv2.FONT_HERSHEY_SIMPLEX, 0.45, color, 1, cv2.LINE_AA)
+
+
+def play(cv2, url, channel, duration, detector=None):
     title = f"Camera channel {channel}"
     frames = 0
     failures = 0
     first_frame = None
     connected_at = None
+    last_overlay_frame = None
+    detector_error_reported = False
     start = monotonic()
     try:
         with suppress_native_diagnostics():
@@ -128,6 +148,11 @@ def play(cv2, url, channel, duration):
                             failures += 1
 
                     if frame is None:
+                        if detector is not None:
+                            detector.reset()
+                            if last_overlay_frame is not None:
+                                cv2.imshow(title, last_overlay_frame)
+                                last_overlay_frame = None
                         if first_frame is None:
                             return 1, "The stream stopped delivering frames."
                         if reconnect_attempts >= MAX_RECONNECT_ATTEMPTS:
@@ -154,7 +179,19 @@ def play(cv2, url, channel, duration):
                         print("Stream resumed.", flush=True)
                     if first_frame is None:
                         first_frame = monotonic()
-                    cv2.imshow(title, frame)
+                    shown = frame
+                    last_overlay_frame = None
+                    if detector is not None:
+                        detector.submit(frame)
+                        detections = detector.result(frame)
+                        if detections:
+                            shown = frame.copy()
+                            draw_detections(cv2, shown, detections)
+                            last_overlay_frame = frame
+                        if detector.last_error and not detector_error_reported:
+                            print(detector.last_error, flush=True)
+                            detector_error_reported = True
+                    cv2.imshow(title, shown)
                     frames += 1
                     if stop_requested(cv2, title):
                         return 0, "Viewer closed."
@@ -178,13 +215,34 @@ def play(cv2, url, channel, duration):
             print(f"Time to first decoded frame {first_frame - start:.2f}s")
 
 
+def start_detector():
+    from detection_worker import DetectionWorker
+
+    python = Path.home() / "Documents/ai-camera-surveillance-samples/.venv-rfdetr-xl/bin/python"
+    weights = Path.home() / ".cache/roboflow/models/rf-detr-xlarge.pth"
+    if not python.is_file() or not weights.is_file():
+        print(
+            "Detection unavailable. Check the RF-DETR XL environment and cached weights in README.md.",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        return DetectionWorker(python=python, weights=weights)
+    except OSError:
+        print("Detection could not start. Preview will continue.", file=sys.stderr)
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--channel", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--duration", type=int, metavar="SECONDS", help="stop after this many seconds of viewing")
+    parser.add_argument("--detect", action="store_true", help="show local person and motorcycle detections on channel 1")
     args = parser.parse_args()
     if args.duration is not None and args.duration < 1:
         parser.error("--duration must be at least one second")
+    if args.detect and args.channel != 1:
+        parser.error("--detect is available on channel 1")
 
     os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
     os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
@@ -211,7 +269,12 @@ def main():
         return 1
 
     print(f"Connecting to channel {args.channel}. Press Esc or q in the viewer, or Ctrl-C in Terminal, to stop.", flush=True)
-    status, message = play(cv2, url, args.channel, args.duration)
+    detector = start_detector() if args.detect else None
+    try:
+        status, message = play(cv2, url, args.channel, args.duration, detector)
+    finally:
+        if detector is not None:
+            detector.close()
     print(message, file=sys.stderr if status == 1 else sys.stdout)
     return status
 

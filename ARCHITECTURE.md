@@ -1,6 +1,7 @@
 # Technical architecture
 
-**Status:** Proposed design, not implemented.  
+**Status:** Single-channel viewer and optional detection prototype implemented. Later modules are proposals.
+
 **Date:** 2026-12-11  
 **Version:** 0.0.0
 
@@ -96,5 +97,7 @@ ai-camera-surveillance/
 | A-004 | Defer multimodal AI and integrations until local foundations are tested | Planned |
 | A-005 | Secure credentials and media locally; no public RTSP forwarding | Required |
 | A-006 | Test ONVIF, PTZ and fixed-channel zones before enabling camera control | Pending hardware verification |
+| A-007 | Load the local RF-DETR XL checkpoint once per detector instance in the separate AI environment. Pass Pillow images in and return original-pixel boxes, labels and scores. The viewer retains ownership of camera access. | Saved-frame adapter verified on M1 on 2026-12-12. Worker integration verified with a local clip. |
+| A-008 | Send frames in memory to a separate local detector process with one pending frame and a one-second sampling interval. Expire boxes after two seconds and invalidate results when the stream drops. The viewer owns camera access and credential prompts. | Local clip and simulated reconnect verified on 2026-12-12. Live camera and sustained resource checks pending. |
 
 Update decisions with the date, alternatives considered, rationale and actual test evidence. Avoid changing technologies just to add complexity.
