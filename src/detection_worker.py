@@ -15,6 +15,72 @@ _MAX_FRAME_BYTES = 1920 * 1080 * 3
 _MAX_RESULT_BYTES = 128 * 1024
 _SAMPLE_INTERVAL = 1.0
 _RESULT_TTL = 2.0
+_TRACK_TTL = 3.0
+
+
+def _match_score(old, new):
+    """Prefer overlap, allowing modest movement between one-second samples."""
+    left, top, right, bottom = old
+    x1, y1, x2, y2 = new
+    width, height = right - left, bottom - top
+    w, h = x2 - x1, y2 - y1
+    if min(width, height, w, h) <= 0:
+        return 0.0
+    area, new_area = width * height, w * h
+    if min(area, new_area) < 0.4 * max(area, new_area):
+        return 0.0
+    overlap_x = max(0, min(right, x2) - max(left, x1))
+    overlap_y = max(0, min(bottom, y2) - max(top, y1))
+    intersection = overlap_x * overlap_y
+    iou = intersection / (area + new_area - intersection)
+    dx = (left + right - x1 - x2) / (width + w)
+    dy = (top + bottom - y1 - y2) / (height + h)
+    distance = (dx * dx + dy * dy) ** 0.5
+    return iou + 0.25 * max(0, 1.25 - distance)
+
+
+class _Tracker:
+    """Match each recent box at most once per sample, without storing images."""
+
+    def __init__(self):
+        self._next_id = 1
+        self._tracks = {}
+        self._context = None
+
+    def update(self, detections, timestamp, context):
+        if context != self._context:
+            self._tracks.clear()
+            self._context = context
+        self._tracks = {
+            key: track for key, track in self._tracks.items()
+            if timestamp - track[2] < _TRACK_TTL
+        }
+
+        candidates = []
+        for index, (label, _, box) in enumerate(detections):
+            for key, (old_label, old_box, seen) in self._tracks.items():
+                if label != old_label:
+                    continue
+                score = _match_score(old_box, box)
+                if score >= 0.05:
+                    candidates.append((-score, -seen, key, index))
+
+        matches = {}
+        used = set()
+        for _, _, key, index in sorted(candidates):
+            if index not in matches and key not in used:
+                matches[index] = key
+                used.add(key)
+
+        tracked = []
+        for index, (label, score, box) in enumerate(detections):
+            key = matches.get(index)
+            if key is None:
+                key = self._next_id
+                self._next_id += 1
+            self._tracks[key] = (label, box, timestamp)
+            tracked.append((label, score, box, key))
+        return tracked
 
 
 class DetectionWorker:
@@ -24,6 +90,7 @@ class DetectionWorker:
         self._condition = threading.Condition()
         self._closed = False
         self._generation = 0
+        self._waiting_since = None
         self._pending = None
         self._latest = None
         self._last_submission = float("-inf")
@@ -63,23 +130,43 @@ class DetectionWorker:
                 return
             if not 0 < frame.nbytes <= _MAX_FRAME_BYTES:
                 return
+            if self._waiting_since is None:
+                self._waiting_since = now
             self._pending = (self._generation, now, frame.copy(order="C"))
             self._last_submission = now
             self._condition.notify()
 
     def result(self, frame):
         """Return recent detections matching the dimensions of the preview frame."""
+        return [(label, score, box) for label, score, box, _ in self.tracked_result(frame)]
+
+    def tracked_result(self, frame):
+        """Return the same recent detections with temporary IDs for the preview."""
+        return self.snapshot(frame)[1]
+
+    def snapshot(self, frame):
+        return self.timed_snapshot(frame)[:2]
+
+    def timed_snapshot(self, frame):
+        """Return status, boxes and the monotonic capture submission time."""
         with self._condition:
+            if self._closed or self.last_error:
+                return "Unavailable", [], None
+            now = time.monotonic()
             if self._latest is not None:
                 submitted_at, shape, detections = self._latest
-                if shape == frame.shape and time.monotonic() - submitted_at < _RESULT_TTL:
-                    return detections
-        return []
+                if shape == frame.shape and now - submitted_at < _RESULT_TTL:
+                    return "Active", detections, submitted_at
+                return "Delayed", [], None
+            if self._waiting_since is not None and now - self._waiting_since >= 10:
+                return "Delayed", [], None
+            return "Loading", [], None
 
     def reset(self) -> None:
         """Clear boxes and invalidate pending or in-flight frames after a disconnect."""
         with self._condition:
             self._generation += 1
+            self._waiting_since = None
             self._pending = None
             self._latest = None
 
@@ -108,6 +195,7 @@ class DetectionWorker:
                 process.wait()
 
     def _exchange(self) -> None:
+        tracker = _Tracker()
         process = self._process
         try:
             # Wait for model initialization before sending the latest available frame.
@@ -132,9 +220,14 @@ class DetectionWorker:
                     (label, score, tuple(box)) for label, score, box in json.loads(response)
                 ]
 
+                # Only the exchange thread owns this tracker. A reconnect or
+                # geometry change starts a fresh set of associations.
+                if time.monotonic() - submitted_at >= _RESULT_TTL:
+                    continue
+                tracked = tracker.update(detections, submitted_at, (generation, frame.shape))
                 with self._condition:
                     if not self._closed and generation == self._generation:
-                        self._latest = (submitted_at, frame.shape, detections)
+                        self._latest = (submitted_at, frame.shape, tracked)
         except (OSError, TypeError, ValueError):
             with self._condition:
                 if not self._closed:
