@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Camera desk</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<noscript>This dashboard needs JavaScript to display camera views.</noscript>
+<main id="gate" hidden>
+  <section class="entry">
+    <div class="brand"><span class="mark" data-icon="iris"></span>Camera desk</div>
+    <div class="art" aria-hidden="true">
+      <svg viewBox="0 0 400 164" fill="none">
+        <defs>
+          <pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6" cy="6" r="1" fill="#32474b"/></pattern>
+          <radialGradient id="iris"><stop stop-color="#54dfbc" stop-opacity=".36"/><stop offset="1" stop-color="#122225" stop-opacity="0"/></radialGradient>
+        </defs>
+        <rect width="400" height="164" fill="url(#dots)"/>
+        <circle cx="200" cy="82" r="135" fill="url(#iris)"/>
+        <g stroke="#3b736a">
+          <circle cx="200" cy="82" r="68" stroke-dasharray="1 5"/>
+          <circle cx="200" cy="82" r="52"/>
+          <path d="M55 82H119M281 82H345M200 12V39M200 125V152"/>
+        </g>
+        <g stroke="#87f5cf" stroke-width="1.7">
+          <path d="M95 47V28H115M285 28H305V47M95 117V136H115M285 136H305V117"/>
+          <path d="M132 82Q200 9 268 82Q200 155 132 82Z" fill="#101e20"/>
+          <circle cx="200" cy="82" r="30" fill="#254942"/>
+          <circle cx="200" cy="82" r="14" fill="#5aedbd"/>
+        </g>
+        <circle cx="208" cy="74" r="6" fill="#ecfff5"/>
+      </svg>
+    </div>
+    <h1>Sign in to your dashboard</h1>
+    <p>Use the passphrase you set in Terminal.</p>
+    <form id="signin" method="post">
+      <label for="password">Dashboard passphrase</label>
+      <input id="password" type="password" autocomplete="off" required maxlength="128" placeholder="Enter passphrase">
+      <button class="primary" type="submit">Sign in <i data-icon="arrow"></i></button>
+      <div id="login-error" role="alert"></div>
+    </form>
+  </section>
+</main>
+<div id="desk" hidden>
+  <header>
+    <div class="top">
+      <div class="brand"><span class="mark" data-icon="iris"></span>Camera desk</div>
+      <nav aria-label="Dashboard">
+        <button data-page="live"><i data-icon="grid"></i>Live</button>
+        <button data-page="events"><i data-icon="history"></i>Events</button>
+        <button data-page="analytics"><i data-icon="bars"></i>Analytics</button>
+        <button data-page="search"><i data-icon="spark"></i>AI search</button>
+        <button data-page="settings"><i data-icon="tune"></i>Settings</button>
+      </nav>
+      <button class="quiet" id="logout"><i data-icon="logout"></i>Sign out</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <div id="warning" role="alert" hidden></div>
+    <div id="storage-alert" role="alert" hidden>Some events or recordings may be missing. Check disk space, folder permissions and the viewer in Terminal.</div>
+    <section id="live" class="page">
+      <div class="heading">
+        <div><h1>Live monitor</h1><div id="stream-summary"></div></div>
+        <div class="clock"><time id="time"></time><span id="date"></span></div>
+      </div>
+      <div class="wall">
+        <article class="panel" id="recent">
+          <div class="row"><h2>Recent events</h2><button class="link" data-page="events">View all <i data-icon="arrow"></i></button></div>
+          <div id="recent-items"></div>
+        </article>
+      </div>
+    </section>
+    <section class="page" id="events" hidden>
+      <div class="heading"><div><h1>Event history</h1><p>Review alerts, snapshots and recordings in local time.</p></div><button id="reload"><i data-icon="reload"></i>Refresh</button></div>
+      <form class="filters" id="filter">
+        <label class="field grow"><i data-icon="search"></i><input id="query" type="search" placeholder="Search zones, objects or dates" maxlength="80" aria-label="Search zones, objects or dates"></label>
+        <select id="event-camera" class="channels" aria-label="Filter events by camera"></select>
+        <select id="kind" aria-label="Filter by event type"><option value="">All event types</option></select>
+        <button class="primary" type="submit">Search</button>
+        <button class="quiet" type="reset">Clear</button>
+      </form>
+      <div class="panel" id="event-items"></div>
+      <div class="paging"><button id="prev">Newer</button><span id="page"></span><button id="next">Older</button></div>
+    </section>
+    <section class="page" id="analytics" hidden>
+      <div class="heading"><h1>Analytics</h1><div class="filters">
+        <select class="channels" id="stats-camera" aria-label="Filter analytics by camera"></select>
+        <select id="period" aria-label="Time period"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select>
+      </div></div>
+      <div id="stats-area"></div>
+    </section>
+    <section class="page" id="search" hidden>
+      <div class="heading"><div><h1>AI search</h1><p>Ask a question about the events saved on your Mac.</p></div></div>
+      <form class="panel ask" id="ask">
+        <label class="field grow"><i data-icon="spark"></i><input id="question" type="text" required placeholder="What happened yesterday?" maxlength="240" aria-label="Question about event history"></label>
+        <button class="primary" type="submit">Ask <i data-icon="arrow"></i></button>
+      </form>
+      <div class="examples"><button>People at the gate today</button><button>Show vehicles yesterday</button><button>Recent events on channel 2</button></div>
+      <div id="answer" aria-live="polite"></div>
+      <div id="matches"></div>
+    </section>
+    <section class="page" id="settings" hidden>
+      <div class="heading"><div><h1>Settings</h1><p>Changes apply to this running viewer session.</p></div></div>
+      <div class="split">
+        <form class="panel padded" id="preferences">
+          <h2>Detection filters</h2>
+          <p id="filter-help">Choose which detections to keep across all cameras.</p>
+          <div class="checks">
+            <label>People<input type="checkbox" id="people" role="switch"></label>
+            <label>Vehicles<input type="checkbox" id="vehicles" role="switch"></label>
+            <label>Animals<input type="checkbox" id="animals" role="switch"></label>
+          </div>
+          <label class="row" for="confidence">Minimum confidence<output id="threshold"></output></label>
+          <input type="range" id="confidence" min="25" max="95" step="1">
+          <button class="primary" type="submit">Apply changes</button>
+          <span id="applied" role="status"></span>
+        </form>
+        <div class="panel padded">
+          <h2>Viewer status</h2>
+          <div id="details"></div>
+          <p>Camera credentials stay in the viewer. Use Terminal to manage recording and notifications.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<dialog id="viewer" aria-labelledby="media-title">
+  <div class="row dialog-title">
+    <div><h2 id="media-title"></h2><p id="media-context"></p></div>
+    <button id="close" aria-label="Close" title="Close"><i data-icon="close"></i></button>
+  </div>
+  <div id="stage"></div>
+  <div id="toolbar"></div>
+  <div id="analysis" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

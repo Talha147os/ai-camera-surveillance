@@ -1,5 +1,7 @@
 """Run the optional RF-DETR model in its own local Python environment."""
 
+from collections import OrderedDict
+from dataclasses import dataclass
 import json
 import os
 import struct
@@ -83,17 +85,24 @@ class _Tracker:
         return tracked
 
 
+@dataclass
+class _Channel:
+    generation: int = 0
+    waiting_since: float | None = None
+    latest: tuple | None = None
+    last_dispatch: float = float("-inf")
+    completed: int = 0
+    max_gap: float = 0.0
+
+
 class DetectionWorker:
-    """Send at most one waiting image to a long-lived detector process."""
+    """Share one detector process across channels with one pending image each."""
 
     def __init__(self, python: Path, weights: Path) -> None:
         self._condition = threading.Condition()
         self._closed = False
-        self._generation = 0
-        self._waiting_since = None
-        self._pending = None
-        self._latest = None
-        self._last_submission = float("-inf")
+        self._channels = {n: _Channel() for n in (1, 2, 3)}
+        self._pending = OrderedDict()
         self.last_error = None
         self._process = None
         self._thread = None
@@ -120,20 +129,29 @@ class DetectionWorker:
         self._thread = threading.Thread(target=self._exchange, daemon=True)
         self._thread.start()
 
-    def submit(self, frame) -> None:
-        """Offer a BGR uint8 frame. The display can continue using its own copy."""
+    def submit(self, frame, channel=1, *, captured_at=None) -> None:
+        """Wall readers publish immutable frames. Single-view callers can draw on theirs."""
         now = time.monotonic()
         with self._condition:
-            if self._closed or self.last_error or now - self._last_submission < _SAMPLE_INTERVAL:
+            state = self._channels[channel]
+            if self._closed or self.last_error or now - state.last_dispatch < _SAMPLE_INTERVAL:
                 return
             if frame.ndim != 3 or frame.shape[2] != 3 or frame.dtype.name != "uint8":
                 return
             if not 0 < frame.nbytes <= _MAX_FRAME_BYTES:
                 return
-            if self._waiting_since is None:
-                self._waiting_since = now
-            self._pending = (self._generation, now, frame.copy(order="C"))
-            self._last_submission = now
+            if state.waiting_since is None:
+                state.waiting_since = now
+            if captured_at is None:
+                pending = self._pending.get(channel)
+                if pending and now - pending[1] < _SAMPLE_INTERVAL:
+                    return
+                captured_at = now
+                frame = frame.copy(order="C")
+            elif not frame.flags.c_contiguous:
+                frame = frame.copy(order="C")
+            # Replacing an existing key keeps its place in line.
+            self._pending[channel] = (state.generation, captured_at, frame)
             self._condition.notify()
 
     def result(self, frame):
@@ -147,28 +165,41 @@ class DetectionWorker:
     def snapshot(self, frame):
         return self.timed_snapshot(frame)[:2]
 
-    def timed_snapshot(self, frame):
+    retain_source = False
+    night = False
+
+    def timed_snapshot(self, frame, channel=1):
         """Return status, boxes and the monotonic capture submission time."""
         with self._condition:
             if self._closed or self.last_error:
                 return "Unavailable", [], None
             now = time.monotonic()
-            if self._latest is not None:
-                submitted_at, shape, detections = self._latest
+            state = self._channels[channel]
+            if state.latest is not None:
+                submitted_at, shape, detections, source = state.latest
                 if shape == frame.shape and now - submitted_at < _RESULT_TTL:
+                    if self.retain_source:
+                        return "Active", detections, submitted_at, source
                     return "Active", detections, submitted_at
                 return "Delayed", [], None
-            if self._waiting_since is not None and now - self._waiting_since >= 10:
+            if state.waiting_since is not None and now - state.waiting_since >= 10:
                 return "Delayed", [], None
             return "Loading", [], None
 
-    def reset(self) -> None:
-        """Clear boxes and invalidate pending or in-flight frames after a disconnect."""
+    def reset(self, channel=1) -> None:
+        """Invalidate just this channel, including any in-flight prediction."""
         with self._condition:
-            self._generation += 1
-            self._waiting_since = None
-            self._pending = None
-            self._latest = None
+            state = self._channels[channel]
+            state.generation += 1
+            state.waiting_since = None
+            state.latest = None
+            state.last_dispatch = float("-inf")
+            self._pending.pop(channel, None)
+
+    def stats(self, channel):
+        with self._condition:
+            state = self._channels[channel]
+            return state.completed, state.max_gap
 
     def close(self) -> None:
         """Stop the child even when its model is still loading or running."""
@@ -176,8 +207,9 @@ class DetectionWorker:
             if self._closed:
                 return
             self._closed = True
-            self._pending = None
-            self._latest = None
+            self._pending.clear()
+            for state in self._channels.values():
+                state.latest = None
             self._condition.notify()
         if self._process is not None:
             self._stop_process(self._process)
@@ -195,7 +227,7 @@ class DetectionWorker:
                 process.wait()
 
     def _exchange(self) -> None:
-        tracker = _Tracker()
+        trackers = {channel: _Tracker() for channel in self._channels}
         process = self._process
         try:
             # Wait for model initialization before sending the latest available frame.
@@ -203,15 +235,24 @@ class DetectionWorker:
                 raise ValueError("Detector unavailable")
             while True:
                 with self._condition:
-                    self._condition.wait_for(lambda: self._closed or self._pending is not None)
+                    self._condition.wait_for(lambda: self._closed or self._pending)
                     if self._closed:
                         return
-                    generation, submitted_at, frame = self._pending
-                    self._pending = None
+                    channel, item = self._pending.popitem(last=False)
+                    generation, submitted_at, frame = item
+                    now = time.monotonic()
+                    if now - submitted_at >= _RESULT_TTL:
+                        continue
+                    state = self._channels[channel]
+                    state.last_dispatch = now
 
                 height, width = frame.shape[:2]
                 process.stdin.write(_FRAME_HEADER.pack(width, height))
-                process.stdin.write(memoryview(frame).cast("B"))
+                image = frame
+                if self.night:
+                    from scene_checks import enhance
+                    image = enhance(frame)
+                process.stdin.write(memoryview(image).cast("B"))
                 process.stdin.flush()
                 response = process.stdout.readline(_MAX_RESULT_BYTES)
                 if not response.endswith(b"\n"):
@@ -224,16 +265,20 @@ class DetectionWorker:
                 # geometry change starts a fresh set of associations.
                 if time.monotonic() - submitted_at >= _RESULT_TTL:
                     continue
-                tracked = tracker.update(detections, submitted_at, (generation, frame.shape))
+                tracked = trackers[channel].update(detections, submitted_at, (generation, frame.shape))
                 with self._condition:
-                    if not self._closed and generation == self._generation:
-                        self._latest = (submitted_at, frame.shape, tracked)
+                    if not self._closed and generation == state.generation:
+                        if state.latest is not None:
+                            state.max_gap = max(state.max_gap, submitted_at - state.latest[0])
+                        state.latest = (submitted_at, frame.shape, tracked, frame if self.retain_source else None)
+                        state.completed += 1
         except (OSError, TypeError, ValueError):
             with self._condition:
                 if not self._closed:
                     self.last_error = "Detector stopped. Check the RF-DETR environment and cached XL weights."
-                    self._latest = None
-                    self._pending = None
+                    self._pending.clear()
+                    for state in self._channels.values():
+                        state.latest = None
         finally:
             self._stop_process(process)
             with suppress(OSError):

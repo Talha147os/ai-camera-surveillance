@@ -2,6 +2,37 @@
 
 Record actual project changes here. Use version numbers for working releases only; the initial documentation baseline is not an application release.
 
+## Unreleased — 2026-12-26
+
+- Replaced the 420 ms live preview timer with independent requests for new frames. Enlarging or closing a camera preserves all three running tiles. Added checks for stale frames, delayed responses, view changes and sign-out.
+
+- Added an optional authenticated browser dashboard with responsive previews, event review, analytics and session detection controls.
+- Added a private HTTPS proxy option and explicit encrypted snapshots with filtered metadata, optional media, read-back verification and isolated retrieval.
+- Added optional on-device Qwen analysis, sampled clip summaries, local concept and vector search, date and channel filters, and results linked to retained evidence.
+
+- Added dashboard analytics, per-camera live heatmaps, system metrics and calendar navigation.
+- Added an opt-in Telegram alert relay with media controls and summaries. Added experimental scene alerts, low-light processing and camera outage history.
+- Added main-stream selection, a separate ONVIF control utility, manual capture, rotating segments, optional external storage, protected copies, local exports and SQLite index recovery.
+
+- Added a local three-camera dashboard and camera-free review with event search, JPEG preview, MJPEG playback and seeking.
+
+- Added opt-in event snapshots and pre/post-alert video clips with bounded local storage and history lookup for the combined viewer.
+
+- Added optional local SQLite alert history, filtered timeline searches and bounded metadata retention for combined playback.
+
+- Added local configurable alerts to combined playback. Fixed hidden detection boxes on cameras without saved shapes in zone mode.
+
+- Added opt-in saved areas, exclusions and directional crossing totals in the combined AI viewer.
+
+- Added shared RF-DETR detection to pair and three-camera playback, with per-channel tracking, stale-result rejection, status and sampling statistics.
+
+- Combined preview retains the last frame with a visible age warning during stalls and reconnects. Stream opens now allow 12 seconds, reads allow 6 seconds and reconnects allow five retries two seconds apart.
+
+## Unreleased — 2026-12-19
+
+- Added two- and three-channel local preview with one hidden login, independent reconnects, a channel health panel, optional display names and click or keyboard focus.
+- Added offline regression checks for stream isolation, input validation, redaction, stale frames and cleanup. Live simultaneous playback is pending.
+
 ## Unreleased — 2026-12-12
 
 - Added a reusable local RF-DETR XL detector for person and motorcycle boxes. Verified model reuse and original-frame box coordinates on two saved frames using the M1 GPU.

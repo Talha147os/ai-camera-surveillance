@@ -1,8 +1,8 @@
-"""Display one low-resolution Imou RTSP channel from the local network."""
+"""Display one or more low-resolution Imou RTSP channels on the local network."""
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from getpass import GetPassWarning, getpass
 from ipaddress import IPv4Address, IPv4Network
 import os
@@ -16,10 +16,10 @@ import warnings
 LAN_NETWORKS = tuple(
     IPv4Network(network) for network in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
-OPEN_TIMEOUT_MS = 5_000
-READ_TIMEOUT_MS = 3_000
+OPEN_TIMEOUT_MS = 12_000
+READ_TIMEOUT_MS = 6_000
 RECONNECT_DELAY_SECONDS = 2
-MAX_RECONNECT_ATTEMPTS = 3
+MAX_RECONNECT_ATTEMPTS = 5
 
 
 def stream_url(address, channel, username, password):
@@ -29,6 +29,11 @@ def stream_url(address, channel, username, password):
 
 
 def prompt_for_stream(channel):
+    streams = prompt_for_streams([channel])
+    return streams[channel] if streams else None
+
+
+def prompt_for_streams(channels):
     if not sys.stdin.isatty():
         raise GetPassWarning
 
@@ -46,7 +51,7 @@ def prompt_for_stream(channel):
         password = getpass("Camera password (hidden): ")
     if not username or not password or ":" in username:
         return None
-    return stream_url(address, channel, username, password)
+    return {n: stream_url(address, n, username, password) for n in channels}
 
 
 @contextmanager
@@ -563,9 +568,16 @@ def start_detector():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--channel", type=int, choices=(1, 2, 3), default=1)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--channel", type=int, choices=(1, 2, 3))
+    selection.add_argument("--all", dest="channels", action="store_const", const=[1, 2, 3],
+                           help="show channels 1, 2 and 3 in one local monitor")
+    selection.add_argument("--channels", nargs="+", type=int, choices=(1, 2, 3),
+                           help="preview two or three channels together")
+    parser.add_argument("--names", nargs="+", metavar="LABEL",
+                        help="short channel labels in display order for the monitor")
     parser.add_argument("--duration", type=int, metavar="SECONDS", help="stop after this many seconds of viewing")
-    parser.add_argument("--detect", action="store_true", help="show people, vehicles and animals with temporary IDs on channel 1")
+    parser.add_argument("--detect", action="store_true", help="show local detections on channel 1 or share one model across the monitor")
     parser.add_argument("--motion", action="store_true", help="highlight movement on channel 1")
     parser.add_argument("--status", action="store_true", help="show live camera and detector status")
     parser.add_argument("--zone", action="store_true",
@@ -576,7 +588,86 @@ def main():
                         help="show continuous person presence in the zone after 30s or a custom interval")
     parser.add_argument("--count", action="store_true",
                         help="show people and vehicle counts inside, entering and exiting the zone")
+    parser.add_argument("--zones", action="store_true",
+                        help="edit saved areas, exclusions and crossing lines in the combined AI monitor")
+    parser.add_argument("--rules", action="store_true",
+                        help="enable local zone alerts and the rule editor in the combined AI monitor")
+    parser.add_argument("--save-events", action="store_true",
+                        help="save local alert metadata with --rules for searchable history")
+    parser.add_argument("--snapshots", action="store_true", help="save local JPEGs on rule alerts with --save-events")
+    parser.add_argument("--clips", action="store_true", help="save short local event clips with --save-events")
+    parser.add_argument("--dashboard", action="store_true",
+                        help="show three live cameras with recent events and local playback")
+    selection.add_argument("--review", action="store_true",
+                           help="browse saved history without opening cameras")
+    parser.add_argument("--main-stream",action="store_true",help="request main resolution instead of substream")
+    parser.add_argument("--advanced",action="store_true",help="experimental full-view alerts with shared detection")
+    parser.add_argument("--night",action="store_true",help="enhance dim images for shared detection")
+    parser.add_argument("--manual",action="store_true",help="enable focused S still and V recording in dashboard")
+    parser.add_argument("--continuous",action="store_true",help="enable bounded rotating recording in dashboard")
+    parser.add_argument("--storage",help="external volume mounted under /Volumes")
+    parser.add_argument("--web",action="store_true",help="serve authenticated loopback dashboard with all feeds or --review")
+    parser.add_argument("--web-port",type=int,default=8765,help="loopback HTTP port, default 8765")
+    parser.add_argument("--tailnet",metavar="HOST",help="also accept this private Tailscale Serve HTTPS hostname")
+    vision=parser.add_mutually_exclusive_group()
+    vision.add_argument("--local-ai",action="store_true",help="run the private Qwen model for this web session")
+    vision.add_argument("--vision-model",metavar="MODEL",help="use explicitly selected local Ollama vision model for web review")
     args = parser.parse_args()
+    if (args.tailnet or args.local_ai or args.vision_model or args.web_port!=8765) and not args.web:
+        parser.error("Web options require --web")
+    if args.web and not 1024<=args.web_port<=65535:
+        parser.error("Choose a web port between 1024 and 65535")
+    if args.local_ai and args.web_port==11434:
+        parser.error("Port 11434 is reserved for local vision")
+    if args.web and not args.review:
+        args.dashboard=True
+    if args.review and any((args.main_stream,args.advanced,args.night,args.manual,args.continuous)):
+        parser.error("Review cannot start capture or analysis")
+    if (args.manual or args.continuous) and not args.dashboard:
+        parser.error("Manual and continuous capture require --dashboard")
+    if args.advanced:
+        args.rules = True
+    if args.night and not (args.detect and (args.channels or args.dashboard)):
+        parser.error("--night requires combined --detect")
+    if args.storage:
+        import event_history
+        try:
+            event_history.DATABASE = event_history.storage_path(args.storage)
+        except (OSError,ValueError):
+            parser.error("Select an available, private external volume")
+    if args.review and any((args.dashboard, args.duration is not None, args.detect, args.names,
+                            args.rules, args.zones, args.save_events, args.clips, args.snapshots,
+                            args.zone, args.motion, args.status, args.count, args.intrusion,
+                            args.loiter is not None)):
+        parser.error("--review runs alone without camera or recording options")
+    if args.dashboard:
+        if args.channel is not None or (args.channels and len(args.channels) != 3):
+            parser.error("--dashboard uses all three cameras")
+        args.channels = args.channels or [1, 2, 3]
+    if args.channel is None:
+        args.channel = 1
+    if (args.snapshots or args.clips) and not args.save_events:
+        parser.error("--snapshots and --clips require --save-events")
+    if args.save_events and not args.rules:
+        parser.error("--save-events requires --rules")
+    if args.rules:
+        if not (args.channels and args.detect):
+            parser.error("--rules requires --detect and either --all or --channels")
+        args.zones = True
+    if args.zones and not (args.channels and args.detect):
+        parser.error("--zones requires --detect and either --all or --channels")
+    if args.channels:
+        if len(args.channels) < 2 or len(set(args.channels)) != len(args.channels):
+            parser.error("specify two or three distinct channels")
+        if args.motion or args.zone or args.intrusion or args.loiter is not None or args.count:
+            parser.error("motion and the singular --zone tools are available in the single-channel viewer")
+        if args.names and (len(args.names) != len(args.channels) or any(
+            not name.isascii() or not name.isprintable() or not name.strip() or len(name) > 18
+            for name in args.names
+        )):
+            parser.error("provide one printable ASCII name of 1-18 characters per channel")
+    elif args.names:
+        parser.error("--names requires --channels or --all")
     if args.count and not args.zone:
         parser.error("--count requires --zone and --detect")
     if args.loiter is not None:
@@ -605,8 +696,29 @@ def main():
         print("OpenCV could not load. Install requirements.txt in the project environment.", file=sys.stderr)
         return 1
 
+    if args.review:
+        if args.web:
+            from web_server import browse
+            return browse(args)
+        from security_dashboard import review_history
+        with suppress_native_diagnostics():
+            return review_history(window_closed)
+
+    zones = None
+    if args.zones:
+        from security_zones import Zones
+        try:
+            zones = Zones(rules=args.rules)
+        except (OSError, ValueError):
+            print("Cannot read zones.json. Check local settings or omit --zones.", file=sys.stderr)
+            return 1
+
     try:
-        url = prompt_for_stream(args.channel)
+        if args.channels:
+            streams = prompt_for_streams(args.channels)
+        else:
+            stream = prompt_for_stream(args.channel)
+            streams = {args.channel: stream} if stream else None
     except GetPassWarning:
         print("Run the viewer in an interactive terminal that can hide credential input.", file=sys.stderr)
         return 1
@@ -614,17 +726,68 @@ def main():
         print("Camera login cancelled.", file=sys.stderr)
         return 130
     except UnicodeError:
-        url = None
-    if url is None:
+        streams = None
+    if streams is None:
         print("Enter a private LAN IPv4 address, a username without a colon, and a password.", file=sys.stderr)
         return 1
 
+    if args.main_stream:
+        streams = {n:url.replace("&subtype=1", "&subtype=0") for n,url in streams.items()}
+
+    if args.channels:
+        from camera_wall import WallDetection, play_wall
+
+        labels = args.names or [f"Channel {n}" for n in args.channels]
+        names = dict(zip(args.channels, labels))
+        print("Opening the camera monitor. Click a channel to enlarge it. Press q to close.", flush=True)
+        storage = nullcontext()
+        if args.save_events or args.manual or args.continuous:
+            from event_history import EventWriter
+            storage = EventWriter()
+        recording = nullcontext()
+        extra = {"dashboard": True} if args.dashboard else {}
+        if args.manual or args.continuous:
+            from capture_session import CaptureSession
+            recording = CaptureSession(storage,args)
+            extra["capture"] = recording
+        elif args.snapshots or args.clips:
+            from event_media import Recorder
+            recording = Recorder(storage.path.parent / "media", args.snapshots, args.clips)
+        from contextlib import ExitStack
+        with ExitStack() as stack:
+            if args.web:
+                from web_server import start
+                try:
+                    extra["portal"] = stack.enter_context(start(args))
+                except (ValueError,GetPassWarning,OSError,EOFError,KeyboardInterrupt):
+                    print("Web startup cancelled. Check terminal, port, model name and passphrase.")
+                    return 1
+            history=stack.enter_context(storage)
+            media=stack.enter_context(recording)
+            stack.enter_context(suppress_native_diagnostics())
+            if args.save_events:
+                zones.engine.history = history
+                if args.snapshots or args.clips:
+                    zones.engine.media = media
+            detection = WallDetection(start_detector, draw_detections, zones) if args.detect else None
+            if detection:
+                detection.advanced = args.advanced
+                detection.night = args.night
+            status, message = play_wall(
+                cv2, streams, names, args.duration, open_stream, window_closed, detection,
+                **extra,
+            )
+        print(message, file=sys.stderr if status == 1 else sys.stdout)
+        return status
+
+    if args.main_stream:
+        stream = streams[args.channel]
     print(f"Connecting to channel {args.channel}. Press Esc or q in the viewer, or Ctrl-C in Terminal, to stop.", flush=True)
     detector = start_detector() if args.detect else None
     try:
         panel = StatusPanel(args.channel, args.detect) if args.status else None
         status, message = play(
-            cv2, url, args.channel, args.duration, detector, motion=args.motion, panel=panel,
+            cv2, streams[args.channel], args.channel, args.duration, detector, motion=args.motion, panel=panel,
             zone=PreviewZone(cv2, args.intrusion, args.loiter, count=args.count) if args.zone else None,
         )
     finally:
